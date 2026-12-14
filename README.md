@@ -35,10 +35,10 @@ alerts.
 | Brick | What it is | State |
 |---|---|---|
 | 1 | Synthetic data generation with planted typologies | **Done** |
-| 2 | Account-level feature engineering over rolling windows | Next |
-| 3 | Detection model, threshold set by alert capacity | |
-| 4 | Evaluation: per-typology recall, alert precision, confidence intervals | |
-| 5 | Drift monitoring: inputs, predictions, performance | |
+| 2 | Account-level feature engineering in DuckDB SQL | **Done** |
+| 3 | Detection model, threshold set by alert capacity | **Done** |
+| 4 | Evaluation: per-typology recall, alert precision, confidence intervals | **Done** |
+| 5 | Drift monitoring: inputs, predictions, performance | Next |
 | 6 | Scheduled retraining with a promotion gate | |
 | 7 | CI on every push | |
 | 8 | Investigator queue and model-health dashboard | |
@@ -117,3 +117,72 @@ actually read. Clarity is worth more than speed there.
 Developed against DuckDB rather than a cloud warehouse. The SQL is standard —
 window functions, CTEs — so the pipeline is warehouse-portable; moving it to
 Snowflake or BigQuery is a connection change.
+
+
+---
+
+## Results
+
+Five-fold out-of-fold cross-validation over 50,000 accounts, 200 suspicious,
+24 features. Cross-validation rather than a hold-out split because 200
+positives split 70/30 leaves 60 to evaluate on, and a recall figure computed on
+60 cases has confidence intervals wide enough to be useless.
+
+ROC AUC is 0.9935 and means very little: at a 0.4% base rate, ranking almost
+all of the 49,800 normal accounts correctly is easy. **Average precision is
+0.8117** against a 0.0040 baseline, and that is the honest headline.
+
+| Alerts | True positives | Precision | Recall | False positives per hit |
+|---|---|---|---|---|
+| 50 | 50 | 1.000 | 0.250 | 0.00 |
+| 100 | 99 | 0.990 | 0.495 | 0.01 |
+| 250 | 156 | 0.624 | 0.780 | 0.60 |
+| 500 | 169 | 0.338 | 0.845 | 1.96 |
+| 1000 | 182 | 0.182 | 0.910 | 4.49 |
+
+### The finding that matters
+
+Recall splits sharply by pattern. At a 250-alert budget:
+
+| Typology | n | Caught | Recall | 95% CI |
+|---|---|---|---|---|
+| structuring | 67 | 65 | 0.970 | 0.898–0.992 |
+| fan_in | 66 | 64 | 0.970 | 0.896–0.992 |
+| **pass_through** | 67 | **27** | **0.403** | 0.294–0.523 |
+
+Pass-through detection fails, and the cause is identifiable: the legitimate
+high-velocity accounts in the population — brokers, travel agents, freight
+forwarders — move money in and out the same week with thin margins retained,
+which is the same flow signature as layering. On the features available they
+are the same thing, and no threshold separates them.
+
+The operational conclusion is not "improve the model". It is that **this system
+should not be relied upon for pass-through detection**, and that typology needs
+a different control: counterparty risk scoring, jurisdiction data, or
+beneficial-ownership information, none of which this data contains.
+
+An aggregate recall figure of 78% would have hidden this completely. That is
+why recall is reported per typology.
+
+### Leakage check
+
+Single-feature-drop against the 0.8117 baseline. The largest loss is burstiness
+at 12 points of average precision; the signal is distributed rather than
+concentrated in any one giveaway. No feature carries the outcome.
+
+### Limitation, stated plainly
+
+Detection is easier in this synthetic population than it would be in
+production. The reasons are nameable: no entity-resolution failures, no missing
+or miscoded fields, no customers whose behaviour changes mid-window, and no
+typologies that adapt to the detector. Above all the labels here are perfect,
+whereas real labels are Suspicious Activity Report filings, which are
+themselves incomplete and noisy.
+
+Four separate artifacts that made detection artificially easy were found and
+corrected during the build — transaction count, amount magnitude, counterparty
+inflation, and the absence of legitimate lookalikes. Each is documented with
+before-and-after figures in the decisions log. The decision to **stop** there
+rather than keep tuning until the numbers looked industry-realistic is itself
+documented: past that point, adjusting the generator to produce a believable
+result is reverse-engineering the answer.
