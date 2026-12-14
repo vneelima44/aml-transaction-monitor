@@ -1,0 +1,37 @@
+# Runs the regression suite on every push and pull request.
+#
+# The suite is not coverage for its own sake: every test in it exists because
+# a defect once made the synthetic launderers easier to find than they would
+# be in reality, and the model scored beautifully for the wrong reason. These
+# tests make each of those failures loud instead of silent.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+
+      - name: Run regression tests
+        run: pytest tests/ -v
+
+      - name: End-to-end pipeline
+        run: |
+          python src/generate.py
+          python src/features.py
+          python src/model.py
