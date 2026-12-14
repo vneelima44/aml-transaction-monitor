@@ -454,6 +454,27 @@ def generate(n_accounts=50_000, days=90, suspicious_rate=0.004,
         txns.groupby("account_code", observed=True).size()
         .reindex(accounts["account_code"], fill_value=0).to_numpy())
 
+    # SHUFFLE THE ACCOUNT CODES.
+    #
+    # Up to this point the suspicious accounts occupy the highest codes and
+    # the lookalikes the block below them, because that is the simplest way to
+    # build them. That makes account_code a perfect predictor of the label.
+    #
+    # Excluding it from the feature list is a mitigation, not a fix - it
+    # leaves a trap for anyone who later adds "all numeric columns" to a
+    # model, and it was plainly visible in the dashboard, where every
+    # top-ranked alert carried a code above 49,800. An identifier that encodes
+    # the answer is a defect wherever it is excluded.
+    #
+    # Permuting the codes removes it at the source. Nothing else changes: the
+    # codes are opaque identifiers, so every per-account feature keeps exactly
+    # the value it had.
+    perm = rng.permutation(n_accounts).astype(np.int32)
+    txns["account_code"] = perm[txns["account_code"].to_numpy()]
+    accounts["account_code"] = perm[accounts["account_code"].to_numpy()]
+    txns = txns.sort_values(["account_code", "day"], ignore_index=True)
+    accounts = accounts.sort_values("account_code", ignore_index=True)
+
     return txns, accounts
 
 

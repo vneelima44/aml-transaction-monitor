@@ -197,3 +197,29 @@ if __name__ == "__main__":
     print(per_typology_recall(df, oof, 250).to_string(index=False))
 
     np.save("data/oof_scores.npy", oof)
+
+    # Scored table for the dashboard.
+    #
+    # Committed to the repository, unlike the raw data, because the deployed
+    # app has roughly a gigabyte of memory and cannot regenerate 10.9 million
+    # transactions. 50,000 rows of scores and the features an investigator
+    # actually reads is about 2 MB.
+    #
+    # `typology` and `segment` are included for the model-health view only.
+    # Neither is knowable at scoring time and neither is a feature - they are
+    # the answer, kept here so the dashboard can show WHY an alert fired and
+    # what the queue is made of.
+    export_cols = [
+        "account_code", "tenure_days", "n_txn",
+        "n_near_threshold", "n_cash_near_threshold", "near_threshold_share",
+        "n_senders", "n_counterparties", "top_sender_share",
+        "debit_credit_ratio", "net_retention", "burst_ratio",
+        "cash_share", "wire_share", "max_amount", "total_value",
+        "typology", "segment", "is_suspicious",
+    ]
+    scored = df[[c for c in export_cols if c in df.columns]].copy()
+    scored["score"] = oof
+    scored["rank"] = scored["score"].rank(ascending=False, method="first").astype(int)
+    scored.sort_values("rank").to_parquet("data/scored.parquet", index=False)
+    print()
+    print(f"wrote data/scored.parquet  ({len(scored):,} rows) for the dashboard")
