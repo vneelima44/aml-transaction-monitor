@@ -38,8 +38,8 @@ alerts.
 | 2 | Account-level feature engineering in DuckDB SQL | **Done** |
 | 3 | Detection model, threshold set by alert capacity | **Done** |
 | 4 | Evaluation: per-typology recall, alert precision, confidence intervals | **Done** |
-| 5 | Drift monitoring: inputs, predictions, performance | Next |
-| 6 | Scheduled retraining with a promotion gate | |
+| 5 | Drift monitoring, including alert-region drift | **Done** |
+| 6 | Scheduled retraining with a promotion gate | Next |
 | 7 | CI on every push | |
 | 8 | Investigator queue and model-health dashboard | |
 
@@ -186,3 +186,85 @@ before-and-after figures in the decisions log. The decision to **stop** there
 rather than keep tuning until the numbers looked industry-realistic is itself
 documented: past that point, adjusting the generator to produce a believable
 result is reverse-engineering the answer.
+
+
+---
+
+## Brick 5 — drift monitoring, and why the conventional version fails here
+
+```bash
+python3 src/monitor.py
+```
+
+The scenario is an **adaptive adversary**: having noticed that cash deposits
+just under the USD 10,000 reporting threshold attract attention, launderers
+move down to the $5,000–7,000 band. Nothing else about the typology changes.
+
+Three periods are generated, not two. A control period with no drift and the
+drifted period are drawn with the same seed so they differ in exactly one
+respect, and both are unseen by the model. An earlier version compared
+out-of-fold scores on the training period against a fitted model's scores on
+new data — different quantities — and produced a prediction-drift PSI of 7.76
+that was an artifact of that mismatch rather than any change in the world.
+
+### What happened
+
+Structuring recall fell from **97% to 3%**. Average precision fell from 0.852
+to 0.538. The model went blind to an entire typology.
+
+**Conventional monitoring did not notice.**
+
+| Check | Reading | Verdict |
+|---|---|---|
+| Population input drift, all 24 features | max PSI 0.0008 | stable |
+| Prediction drift (PSI on scores) | 0.0000 | stable |
+
+Neither is a bug. They are measuring the wrong thing, for two distinct
+structural reasons:
+
+**Input drift is diluted.** The suspicious accounts are 0.4% of the book. When
+their behaviour changes completely, the population distribution of any feature
+moves by a rounding error.
+
+**PSI on scores is tail-blind.** PSI allocates bins by population density. The
+median score is 0.000088 and the 99th percentile is 0.0104, so almost every bin
+is spent resolving the near-zero mass and almost none on the extreme tail —
+which is the only region an alerting system draws from. The 99.9th percentile
+of the score distribution fell from 0.962 to 0.831 and PSI read zero.
+
+### What did work
+
+Monitoring the **alert queue** rather than the population. None of these needs a
+label; all are available on the first scoring run.
+
+| Signal | Reading |
+|---|---|
+| Score at rank 250 (the alert cutoff) | 0.0398 → 0.0243, **−38.9%** |
+| Tail PSI, computed over the top 250 only | 0.5904, **SIGNIFICANT** |
+| Features shifted inside the queue | **12 of 24** |
+
+And the composition check named the cause without being told it:
+
+| Feature | PSI inside the queue |
+|---|---|
+| n_cash_near_threshold | 2.4513 |
+| n_near_threshold | 1.6026 |
+| near_threshold_share | 1.5646 |
+
+Those three are exactly what the adversary moved away from. An analyst reading
+that output on day one would know to go and look at structuring.
+
+### Why this matters operationally
+
+In financial crime, performance is the lagging indicator by months: a label is
+the outcome of a Suspicious Activity Report investigation. By the time recall
+can be computed, the model has been missing cases for a quarter.
+
+The conclusion is not "add monitoring". It is that **monitoring aimed at the
+population will not protect a rare-event detector**. The bins, the dilution and
+the thresholds all work against you. Watch the queue.
+
+PSI thresholds used throughout are the industry convention — below 0.10 stable,
+0.10–0.25 moderate, above 0.25 significant — and they are stated in the source
+because a monitoring system whose thresholds are undocumented is one nobody can
+argue with.
