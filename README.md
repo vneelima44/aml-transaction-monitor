@@ -39,8 +39,8 @@ alerts.
 | 3 | Detection model, threshold set by alert capacity | **Done** |
 | 4 | Evaluation: per-typology recall, alert precision, confidence intervals | **Done** |
 | 5 | Drift monitoring, including alert-region drift | **Done** |
-| 6 | Scheduled retraining with a promotion gate | Next |
-| 7 | CI on every push | |
+| 6 | Retraining with a promotion gate | **Done** |
+| 7 | CI on every push | Next |
 | 8 | Investigator queue and model-health dashboard | |
 
 ---
@@ -268,3 +268,76 @@ PSI thresholds used throughout are the industry convention — below 0.10 stable
 0.10–0.25 moderate, above 0.25 significant — and they are stated in the source
 because a monitoring system whose thresholds are undocumented is one nobody can
 argue with.
+
+
+---
+
+## Brick 6 — retraining with a promotion gate
+
+```bash
+python3 src/retrain.py
+```
+
+A retraining job that always ships the new model is not a safety mechanism, it
+is an automated way to deploy regressions. This one trains a candidate,
+evaluates it against the incumbent on a holdout neither has seen, promotes only
+if every gate passes, and appends the decision to `registry/history.jsonl`.
+
+Gates compare against **the incumbent, not fixed thresholds**. That matters
+after drift: if the live model has already gone blind to structuring at 3%
+recall, an absolute threshold would block every replacement for failing a
+number the incumbent also fails. The question at promotion time is always "is
+this better than what is running", never "is this good".
+
+| Gate | Tolerance |
+|---|---|
+| Aggregate average precision | −0.02 |
+| Precision at the 250-alert budget | −0.05 |
+| **Recall, each typology separately** | **−0.10** |
+
+### Five scenarios, and what each one proves
+
+| Run | Candidate | Outcome |
+|---|---|---|
+| 1 | First deployment, nothing live | Promoted — recorded as "no incumbent", not dressed up as having passed gates |
+| 2 | Trained on 2% of the data, 3 positives | **Blocked**, all five gates |
+| 3 | Retrained including the drifted period | Promoted, AP 0.822 → 0.929 |
+| 4 | Trained *only* on the drifted period | **Blocked** — learned the new structuring band, forgot the old |
+| 5 | Gains on two typologies, loses one | **Promoted**, and this is the interesting one |
+
+### Run 5 is the reason gate 2 exists
+
+A candidate that saw the new structuring band and extra pass-through volume but
+never the original structuring band, compared against the originally deployed
+model:
+
+| Measure | Delta |
+|---|---|
+| Aggregate average precision | **+0.0591** |
+| Precision at 250 | +0.0920 |
+| Recall, pass_through | +0.4179 |
+| Recall, fan_in | +0.0152 |
+| **Recall, structuring** | **−0.0896** |
+
+The aggregate says this model is better. The per-typology gate says the system
+is losing coverage of one pattern. Both are true at once, and an
+aggregate-only gate sees only the first.
+
+It promoted, because a 9.0 point regression clears a 10 point tolerance by one
+point. **The gate surfaced the problem; the tolerance made the call.** That
+number is a policy choice about acceptable coverage loss — it belongs to
+whoever owns the control, not to whoever wrote the script, which is why it is
+declared at the top of the file rather than buried in a condition.
+
+Runs 4 and 5 also required a controlled comparison to mean anything. An earlier
+version measured run 5 against whatever run 3 had promoted, which conflated two
+changes and made the commentary contradict its own output. Run 5 now resets the
+incumbent to the run-1 model so exactly one thing varies.
+
+### The label lag is encoded, not glossed
+
+A label is the outcome of a Suspicious Activity Report investigation, which
+takes weeks or months. A retraining job cannot train on last week's data
+because last week has no labels. The deployed model is therefore always fitted
+to a world some months behind the one it scores. That is a property of the
+problem, not a scheduling defect, and it is recorded in every audit entry.
