@@ -1,0 +1,9 @@
+# Generated data is reproducible from the seed in src/generate.py.
+# 72 MB of parquet does not belong in git.
+data/*.parquet
+data/*.csv
+
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
