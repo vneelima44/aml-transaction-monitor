@@ -89,7 +89,7 @@ def _bulk_normal(rng, n, days):
 
 # ------------------------------------------------------- readable typologies
 
-def _structuring(rng, days, scale):
+def _structuring(rng, days, scale, band=None):
     """
     Repeated cash deposits parked just under the CTR threshold.
 
@@ -119,7 +119,13 @@ def _structuring(rng, days, scale):
             # Jittered, not a constant. A generator that always deposits
             # $9,900 teaches the model one magic number instead of the idea
             # of proximity to a threshold.
-            "amount": float(CTR_THRESHOLD - rng.uniform(100, 1500)),
+            #
+            # `band` lets a later period move the deposits elsewhere, which is
+            # how an adaptive adversary is simulated: once launderers notice
+            # that deposits just under $10,000 draw attention, they drop to a
+            # quieter range. See DRIFT_SCENARIOS.
+            "amount": (float(rng.uniform(*band)) if band
+                       else float(CTR_THRESHOLD - rng.uniform(100, 1500))),
             "direction": "credit",
             "counterparty": depositors[int(rng.integers(0, len(depositors)))],
             "channel": "cash",
@@ -314,10 +320,36 @@ LOOKALIKES = {
 }
 
 
+# --------------------------------------------------------------- drift
+
+# Scenarios for generating a LATER period whose behaviour has shifted. The
+# point of the monitoring brick is to detect a shift before labels arrive to
+# confirm that performance dropped - which matters because in this field
+# confirmations are Suspicious Activity Report outcomes and they lag by weeks
+# or months. By the time performance can be measured, the damage is done.
+DRIFT_SCENARIOS = {
+    # The adversary adapts. Having noticed that deposits just under the
+    # USD 10,000 reporting threshold attract attention, launderers drop into a
+    # quieter band. Nothing about the typology changes except where the
+    # amounts sit - and that is enough to take the structuring signal away.
+    "adaptive_structuring": {
+        "structuring_band": (5_000, 7_000),
+        "note": "structuring moved from just-under-$10k to the $5-7k band",
+    },
+    # The customer base changes rather than the criminals: a marketing push
+    # brings in many more cash-intensive small businesses, so near-threshold
+    # cash deposits become far more common among LEGITIMATE accounts.
+    "more_cash_businesses": {
+        "lookalike_rate": 0.09,
+        "note": "cash-intensive legitimate businesses tripled, 3% to 9%",
+    },
+}
+
+
 # ------------------------------------------------------------------ assembly
 
 def generate(n_accounts=50_000, days=90, suspicious_rate=0.004,
-             lookalike_rate=0.03, seed=SEED):
+             lookalike_rate=0.03, seed=SEED, drift=None):
     """
     suspicious_rate is the share of accounts carrying a typology.
 
@@ -328,6 +360,14 @@ def generate(n_accounts=50_000, days=90, suspicious_rate=0.004,
     large: 5,000 accounts at this rate yields only 20 positives, too few to
     measure a detection rate on.
     """
+    scenario = DRIFT_SCENARIOS.get(drift, {}) if drift else {}
+    if drift and not scenario:
+        raise ValueError(
+            f"unknown drift scenario {drift!r}; "
+            f"choose from {sorted(DRIFT_SCENARIOS)}")
+    structuring_band = scenario.get("structuring_band")
+    lookalike_rate = scenario.get("lookalike_rate", lookalike_rate)
+
     rng = np.random.default_rng(seed)
 
     n_susp = max(1, int(round(n_accounts * suspicious_rate)))
@@ -359,7 +399,8 @@ def generate(n_accounts=50_000, days=90, suspicious_rate=0.004,
     for i, code in enumerate(susp_codes):
         typ = typologies[i % len(typologies)]
         scale = float(np.exp(mu[code]))  # this account's typical transaction
-        for row in BUILDERS[typ](rng, days, scale):
+        kwargs = {"band": structuring_band} if typ == "structuring" else {}
+        for row in BUILDERS[typ](rng, days, scale, **kwargs):
             row["account_code"] = int(code)
             extra.append(row)
         labels[int(code)] = typ

@@ -29,7 +29,7 @@ import pandas as pd
 
 CTR_THRESHOLD = 10_000
 
-FEATURE_SQL = f"""
+FEATURE_SQL_TEMPLATE = f"""
 WITH base AS (
     SELECT
         account_code,
@@ -38,7 +38,7 @@ WITH base AS (
         direction,
         counterparty,
         channel
-    FROM read_parquet('data/transactions.parquet')
+    FROM read_parquet('{{txn_path}}')
 ),
 
 -- One row per account: volume, value and channel mix.
@@ -195,7 +195,7 @@ SELECT
     a.typology,
     a.segment,
     a.is_suspicious
-FROM read_parquet('data/accounts.parquet') a
+FROM read_parquet('{{acct_path}}') a
 LEFT JOIN volume         v   USING (account_code)
 LEFT JOIN structuring    s   USING (account_code)
 LEFT JOIN flow           f   USING (account_code)
@@ -208,12 +208,29 @@ LEFT JOIN burst          b   USING (account_code)
 EXCLUDE = ["account_code", "typology", "segment", "is_suspicious"]
 
 
-def build(db_path: str = ":memory:") -> pd.DataFrame:
+DEFAULT_TXNS = "data/transactions.parquet"
+DEFAULT_ACCOUNTS = "data/accounts.parquet"
+
+
+def build_from(txn_path: str = DEFAULT_TXNS,
+               acct_path: str = DEFAULT_ACCOUNTS,
+               db_path: str = ":memory:") -> pd.DataFrame:
+    """
+    Build the feature table from an arbitrary pair of parquet files.
+
+    Parameterised rather than hardcoded because drift monitoring has to run
+    this same transformation over a LATER period. If the monitoring pipeline
+    computed features differently from the training pipeline, every drift
+    figure it produced would measure the difference between two code paths
+    instead of a change in the world. One function, two inputs.
+    """
+    sql = FEATURE_SQL_TEMPLATE.format(txn_path=txn_path, acct_path=acct_path)
     con = duckdb.connect(db_path)
     try:
-        df = con.execute(FEATURE_SQL).df()
+        con.execute("SET enable_progress_bar=false")
+        df = con.execute(sql).df()
         n_accounts = con.execute(
-            "SELECT COUNT(*) FROM read_parquet('data/accounts.parquet')"
+            f"SELECT COUNT(*) FROM read_parquet('{acct_path}')"
         ).fetchone()[0]
     finally:
         con.close()
@@ -228,6 +245,11 @@ def build(db_path: str = ":memory:") -> pd.DataFrame:
             f"downstream."
         )
     return df
+
+
+def build(db_path: str = ":memory:") -> pd.DataFrame:
+    """Reference-period convenience wrapper over build_from()."""
+    return build_from(db_path=db_path)
 
 
 def feature_columns(df: pd.DataFrame) -> list:
