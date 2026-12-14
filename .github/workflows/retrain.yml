@@ -1,0 +1,64 @@
+# Scheduled retraining with a promotion gate.
+#
+# Monthly rather than nightly, and the reason is not cost. A label here is the
+# outcome of a Suspicious Activity Report investigation, which takes weeks or
+# months to return. Retraining faster than labels arrive means retraining on
+# the same labelled data over and over while believing the model is being kept
+# current. The schedule is set by the label lag, not by convenience.
+#
+# The job never deploys on its own judgement: retrain.py promotes a candidate
+# only if it beats the incumbent on aggregate precision, on precision at the
+# alert budget, AND on every typology's recall separately. A rejected
+# candidate is kept as evidence, and every decision is appended to the audit
+# log, which is committed.
+name: scheduled retrain
+
+on:
+  schedule:
+    # 03:17 UTC on the 2nd of each month. Off the hour on purpose: jobs
+    # scheduled on the hour queue behind everyone else's.
+    - cron: "17 3 2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build the reference period
+        run: |
+          python src/generate.py
+          python src/features.py
+
+      - name: Check for drift before retraining
+        run: python src/monitor.py
+
+      - name: Retrain and apply promotion gates
+        run: python src/retrain.py
+
+      - name: Commit the audit log
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add registry/history.jsonl
+          if git diff --staged --quiet; then
+            echo "no new audit entries"
+          else
+            git commit -m "retrain: append promotion decisions $(date -u +%Y-%m-%d)"
+            git push
+          fi
