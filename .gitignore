@@ -2,6 +2,13 @@
 # 72 MB of parquet does not belong in git.
 data/*.parquet
 data/*.csv
+data/control/
+data/drifted/
+data/holdout/
+data/current/
+
+# Model binaries are regenerable; the audit log is NOT and is committed.
+registry/*.pkl
 
 __pycache__/
 *.pyc
