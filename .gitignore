@@ -2,6 +2,11 @@
 # 72 MB of parquet does not belong in git.
 data/*.parquet
 data/*.csv
+
+# EXCEPTION: the scored table IS committed. The deployed dashboard has about a
+# gigabyte of memory and cannot regenerate 10.9 million transactions, so it
+# reads this 4 MB artifact instead. Regenerate with: python src/model.py
+!data/scored.parquet
 data/control/
 data/drifted/
 data/holdout/
