@@ -97,8 +97,14 @@ streamlit run app.py       # investigator queue and model health
 
 Generated data is gitignored and fully reproducible from the seed in
 `src/generate.py`. The repository carries the generator, not the data. The one
-exception is `data/scored.parquet`, committed because the deployed dashboard
-has about a gigabyte of memory and cannot regenerate 10.9 million transactions.
+exception is `data/scored.parquet`, the 50,000-row scored table, committed so
+that a deployed dashboard has something to read.
+
+If that file is absent — a fresh clone, or a stale checkout — the dashboard
+builds a smaller sample itself rather than failing, because the full 10.9
+million transactions do not fit in the memory free hosting provides. It says
+which of the two it is using, so the reduced figures cannot be mistaken for
+the published ones.
 
 ---
 

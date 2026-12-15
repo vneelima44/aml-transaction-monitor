@@ -13,9 +13,9 @@ particular whether it has gone blind to one pattern while the aggregate looks
 fine. That happened twice in this project's own history, so the health tab
 leads with per-typology recall rather than a single headline number.
 
-Reads data/scored.parquet, which is committed to the repository because the
-free hosting tier cannot regenerate 10.9 million transactions in a gigabyte of
-memory.
+Reads data/scored.parquet when it exists - written by `python src/model.py`
+from the full 50,000-account population. When it does not, as on a fresh
+deployment, the page builds a smaller sample itself and says so.
 """
 
 import os
@@ -31,9 +31,49 @@ st.set_page_config(page_title="AML Transaction Monitoring",
                    page_icon="🔍", layout="wide")
 
 
-@st.cache_data
+DEMO_ACCOUNTS = 15_000
+
+
+@st.cache_data(show_spinner=False)
 def load():
-    return pd.read_parquet(SCORED)
+    """
+    Use the full scored table if it exists, otherwise build a smaller one.
+
+    Running `python src/model.py` writes data/scored.parquet from the full
+    50,000-account population. That file is 4 MB of binary and is NOT
+    committed, so a deployment that only has the repository has to make its
+    own.
+
+    It makes a smaller one on purpose. The full population is 10.9 million
+    transactions and about 220 MB in memory, which does not fit comfortably in
+    the gigabyte a free host provides. 15,000 accounts at the same honest 0.4%
+    rate is roughly 3.2 million transactions and 60 suspicious accounts -
+    enough to show how the queue behaves, too few to quote a recall figure
+    from. The app says so rather than letting the smaller numbers be mistaken
+    for the ones in the README.
+    """
+    if os.path.exists(SCORED):
+        return pd.read_parquet(SCORED), False
+
+    import sys
+    sys.path.insert(0, "src")
+    import tempfile
+    import generate as G
+    import features as F
+    import model as M
+
+    tmp = tempfile.mkdtemp()
+    txns, accounts = G.generate(n_accounts=DEMO_ACCOUNTS)
+    tp, ap = f"{tmp}/t.parquet", f"{tmp}/a.parquet"
+    txns.to_parquet(tp, index=False)
+    accounts.to_parquet(ap, index=False)
+    del txns, accounts
+
+    df = F.build_from(tp, ap).reset_index(drop=True)
+    feats = F.feature_columns(df)
+    df["score"] = M.out_of_fold_scores(df[feats], df["is_suspicious"].to_numpy())
+    df["rank"] = df["score"].rank(ascending=False, method="first").astype(int)
+    return df.sort_values("rank").reset_index(drop=True), True
 
 
 def explain(row: pd.Series) -> str:
@@ -66,13 +106,31 @@ def explain(row: pd.Series) -> str:
     return " · ".join(reasons)
 
 
-df = load()
+df, is_demo = load()
+
+# The alert budget has to scale with the population, not sit at a fixed 250.
+# A budget of 250 against 50,000 accounts reviews 0.5% of the book; the same
+# 250 against a 15,000-account sample reviews four times every suspicious
+# account in it and makes precision read like failure.
+DEFAULT_BUDGET = max(25, int(round(len(df) * 0.005 / 25)) * 25)
+MAX_BUDGET = max(50, min(1000, len(df) // 10))
 
 st.title("AML Transaction Monitoring")
 st.caption(
     "Synthetic data throughout. No real customer or transaction data is used "
     "anywhere in this project, and it is not connected to any institution."
 )
+
+if is_demo:
+    st.warning(
+        f"**Reduced sample.** The full scored table was not found, so this "
+        f"page built its own from {DEMO_ACCOUNTS:,} accounts rather than the "
+        f"50,000 used for the published results — the full population needs "
+        f"more memory than free hosting provides. That leaves about 60 "
+        f"suspicious accounts here, which is enough to show how the queue "
+        f"behaves and too few to quote a recall figure from. The headline "
+        f"numbers in the README come from the full run: `python src/model.py`.",
+        icon="⚠️")
 
 queue_tab, health_tab = st.tabs(["Investigator queue", "Model health"])
 
@@ -83,7 +141,7 @@ with queue_tab:
 
     with left:
         budget = st.slider(
-            "Alert budget (accounts reviewed)", 25, 1000, 250, step=25,
+            "Alert budget (accounts reviewed)", 25, MAX_BUDGET, DEFAULT_BUDGET, step=25,
             help="A financial crime team reviews a fixed number of alerts. "
                  "This is the constraint the model is tuned against, not an "
                  "afterthought.")
@@ -141,7 +199,7 @@ with health_tab:
         "headline number cannot show a system going blind to one pattern."
     )
 
-    budget_h = st.slider("Alert budget", 25, 1000, 250, step=25,
+    budget_h = st.slider("Alert budget", 25, MAX_BUDGET, DEFAULT_BUDGET, step=25,
                          key="health_budget")
     alerted = set(df.nsmallest(budget_h, "rank")["account_code"])
 
