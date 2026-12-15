@@ -53,7 +53,13 @@ def load():
     for the ones in the README.
     """
     if os.path.exists(SCORED):
-        return pd.read_parquet(SCORED), False
+        try:
+            return pd.read_parquet(SCORED), False
+        except Exception:
+            # A present-but-unreadable file - a partial write, an interrupted
+            # run, a bad upload - must not take the page down. Fall through
+            # and build the sample, exactly as if the file were absent.
+            pass
 
     import sys
     sys.path.insert(0, "src")
