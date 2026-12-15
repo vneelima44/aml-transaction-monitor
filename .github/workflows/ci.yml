@@ -35,3 +35,12 @@ jobs:
           python src/generate.py
           python src/features.py
           python src/model.py
+
+      # Importing app.py executes it top to bottom, which is the only way to
+      # find out whether the dashboard still runs on a clean machine. It was
+      # green here for a week while the deployed Model health tab was dead:
+      # the page calls Styler.background_gradient, which quietly needs
+      # matplotlib, and matplotlib was installed on the author's machine and
+      # nowhere else. Tests that never touch the page cannot catch that.
+      - name: Dashboard imports on a clean machine
+        run: python -c "import app"
