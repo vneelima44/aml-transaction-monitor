@@ -31,6 +31,8 @@ Deliberately NOT implemented: trade-based laundering and shell-company
 layering. Both need entity and invoice data this generator does not model.
 """
 
+import os
+
 import numpy as np
 import pandas as pd
 
@@ -484,6 +486,9 @@ if __name__ == "__main__":
     txns, accounts = generate()
     elapsed = time.time() - t0
 
+    # The repository does not carry generated data, and git does not track
+    # empty directories, so a fresh clone has no data/ to write into.
+    os.makedirs("data", exist_ok=True)
     txns.to_parquet("data/transactions.parquet", index=False)
     accounts.to_parquet("data/accounts.parquet", index=False)
 

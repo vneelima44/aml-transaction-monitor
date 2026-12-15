@@ -24,6 +24,8 @@ predictor and would hand the model the answer. That is exactly the class of
 mistake the single-feature-drop check at the bottom of this file looks for.
 """
 
+import os
+
 import duckdb
 import pandas as pd
 
@@ -290,6 +292,9 @@ if __name__ == "__main__":
     df = build()
     elapsed = time.time() - t0
 
+    # The repository does not carry generated data, and git does not track
+    # empty directories, so a fresh clone has no data/ to write into.
+    os.makedirs("data", exist_ok=True)
     df.to_parquet("data/features.parquet", index=False)
 
     print(f"built in        {elapsed:.1f}s")

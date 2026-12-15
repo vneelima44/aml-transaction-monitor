@@ -196,6 +196,9 @@ if __name__ == "__main__":
     print("RECALL BY TYPOLOGY, at a 250-alert budget")
     print(per_typology_recall(df, oof, 250).to_string(index=False))
 
+    # The repository does not carry generated data, and git does not track
+    # empty directories, so a fresh clone has no data/ to write into.
+    os.makedirs("data", exist_ok=True)
     np.save("data/oof_scores.npy", oof)
 
     # Scored table for the dashboard.
